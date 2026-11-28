@@ -198,3 +198,80 @@ test('tempo is copied into sessions, unchanged by deload, and exported to CSV', 
   const cols = head.split(',');
   assert.equal(row.split(',')[cols.indexOf('Tempo')], '3-1-2-0');
 });
+
+test('normalizeSides defaults unknown values to bilateral', () => {
+  assert.equal(L.normalizeSides(undefined), 'bilateral');
+  assert.equal(L.normalizeSides('nonsense'), 'bilateral');
+  assert.equal(L.normalizeSides('alternating'), 'alternating');
+  assert.equal(L.sidesLabel('unilateral'), 'Unilateral');
+});
+
+test('bilateral plan: one movement per rep, same as before', () => {
+  const plan = L.tempoPlan([2, 0, 1, 0], { sides: 'bilateral', targetReps: 8 });
+  assert.equal(plan.cycles, 8);
+  assert.equal(plan.total, 24);
+  const p = L.tempoPlanPosition(plan, 3.5);
+  assert.equal(p.rep, 1);
+  assert.equal(p.side, null);
+  assert.equal(L.tempoPlanPosition(plan, 24).stage, 'done');
+});
+
+test('alternating plan: twice as many movements, counted per side', () => {
+  const plan = L.tempoPlan([2, 0, 1, 0], { sides: 'alternating', targetReps: 8 });
+  assert.equal(plan.cycles, 16); // 8 reps on each side
+  assert.equal(plan.total, 48);
+  const at = (t) => { const p = L.tempoPlanPosition(plan, t); return [p.stage, p.rep, p.side, p.completed]; };
+  assert.deepEqual(at(0.5), ['run', 0, 0, 0]); // rep 1, left
+  assert.deepEqual(at(3.5), ['run', 0, 1, 0]); // rep 1, right
+  assert.deepEqual(at(6.5), ['run', 1, 0, 1]); // rep 2, left; one full rep done
+  assert.deepEqual(at(47.5), ['run', 7, 1, 7]); // rep 8, right: the counter no longer stops halfway
+  assert.equal(L.tempoPlanPosition(plan, 24).stage, 'run'); // the old halfway stop
+  assert.equal(L.tempoPlanPosition(plan, 48).stage, 'done');
+});
+
+test('alternating with no rep target keeps alternating', () => {
+  const plan = L.tempoPlan([1, 0, 1, 0], { sides: 'alternating' });
+  assert.equal(plan.total, 0);
+  const p = L.tempoPlanPosition(plan, 101);
+  assert.equal(p.stage, 'run');
+  assert.equal(p.side, 0); // movement 50 → left
+  assert.equal(p.rep, 25);
+});
+
+test('unilateral plan: all reps on the left, a pause, then all on the right', () => {
+  const plan = L.tempoPlan([2, 0, 1, 0], { sides: 'unilateral', targetReps: 3, switchGap: 5 });
+  assert.equal(plan.cycles, 6);
+  assert.equal(plan.total, 23); // 9s left + 5s switch + 9s right
+  assert.equal(L.cycleStart(plan, 2), 6);
+  assert.equal(L.cycleStart(plan, 3), 14); // right side starts after the pause
+  const at = (t) => L.tempoPlanPosition(plan, t);
+  assert.deepEqual([at(7).rep, at(7).side], [2, 0]);
+  const sw = at(10);
+  assert.equal(sw.stage, 'switch');
+  assert.equal(sw.side, 1);
+  assert.equal(sw.completed, 3);
+  assert.equal(sw.switchRemaining, 4);
+  assert.deepEqual([at(14.5).stage, at(14.5).rep, at(14.5).side, at(14.5).completed], ['run', 0, 1, 0]);
+  assert.deepEqual([at(22.5).rep, at(22.5).side], [2, 1]);
+  assert.equal(at(23).stage, 'done');
+});
+
+test('unilateral without a rep target just counts reps', () => {
+  const plan = L.tempoPlan([2, 0, 1, 0], { sides: 'unilateral', switchGap: 5 });
+  assert.equal(plan.split, false);
+  const p = L.tempoPlanPosition(plan, 10);
+  assert.deepEqual([p.stage, p.rep, p.side], ['run', 3, null]);
+});
+
+test('sides are copied into sessions and exported to CSV', () => {
+  const ex = { ...bench, sides: 'alternating' };
+  const s = L.buildSession({ id: 'd', name: 'Push', exercises: [ex, bench] }, settings, { week: 1, deload: false });
+  assert.equal(s.exercises[0].sides, 'alternating');
+  assert.equal(s.exercises[1].sides, 'bilateral');
+  s.exercises.forEach((e) => e.sets.forEach((x) => { x.done = true; }));
+  const lines = L.sessionsToCsv([s], 'lb').trim().split('\r\n');
+  const col = lines[0].split(',').indexOf('Sides');
+  assert.ok(col > 0);
+  assert.equal(lines[1].split(',')[col], 'Alternating');
+  assert.equal(lines.at(-1).split(',')[col], 'Bilateral');
+});

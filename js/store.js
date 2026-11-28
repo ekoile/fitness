@@ -1,5 +1,5 @@
 // Persistence: the whole app state lives in one IndexedDB record on the phone.
-import { uid, cycleStartForWeek } from './logic.js';
+import { uid, cycleStartForWeek, normalizeSides } from './logic.js';
 
 const DB_NAME = 'liftlog';
 const STORE = 'kv';
@@ -40,6 +40,7 @@ function ex(name, o) {
     duration: 0,
     restSec: 90,
     tempo: '',
+    sides: 'bilateral', // bilateral | unilateral | alternating
     warmup: { mode: 'default', scheme: [] },
     deloadOverride: null,
     ...o,
@@ -93,7 +94,11 @@ export function normalizeState(s) {
   const program = s.program && Array.isArray(s.program.days) ? s.program : defaultProgram();
   for (const day of program.days) {
     day.id ||= uid();
-    day.exercises = (day.exercises || []).map((e) => ex(e.name || 'Exercise', e));
+    day.exercises = (day.exercises || []).map((e) => {
+      const x = ex(e.name || 'Exercise', e);
+      x.sides = normalizeSides(x.sides);
+      return x;
+    });
   }
   return {
     settings,

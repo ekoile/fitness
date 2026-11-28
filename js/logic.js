@@ -147,6 +147,7 @@ export function buildSessionExercise(ex, settings, deload) {
     trackTime: !!ex.trackTime,
     restSec: ex.restSec,
     tempo: parseTempo(ex.tempo)?.text || '',
+    sides: normalizeSides(ex.sides),
     notes: '',
     sets,
   };
@@ -297,7 +298,7 @@ export function progressSeries(sessions, name, metric) {
 export const CSV_HEADERS = [
   'Date', 'Start Time', 'Program Week', 'Deload', 'Workout Day', 'Exercise', 'Set #', 'Set Type',
   'Weight', 'Unit', 'Reps', 'Duration (sec)', 'Planned Weight', 'Planned Reps', 'Planned Duration (sec)',
-  'Rest (sec)', 'Tempo', 'Exercise Notes', 'Session Notes',
+  'Rest (sec)', 'Tempo', 'Sides', 'Exercise Notes', 'Session Notes',
 ];
 
 export function csvCell(v) {
@@ -338,7 +339,7 @@ export function sessionsToCsv(sessions, unit) {
           ex.trackReps ? set.reps : '', ex.trackTime ? set.duration : '',
           ex.trackWeight ? set.planned?.weight : '', ex.trackReps ? set.planned?.reps : '',
           ex.trackTime ? set.planned?.duration : '',
-          set.restSec, ex.tempo || '', ex.notes, s.notes,
+          set.restSec, ex.tempo || '', sidesLabel(ex.sides), ex.notes, s.notes,
         ]);
       }
     }
@@ -430,4 +431,65 @@ export function tempoPosition(secs, elapsed) {
     phase++;
   }
   return { rep, phase, phaseElapsed: within, phaseRemaining: Math.max(0, secs[phase] - within) };
+}
+
+// ---------- Sides ----------
+// bilateral: both sides move together. unilateral: every rep on one side, then every rep
+// on the other. alternating: left then right inside each rep. Planned reps count per side.
+
+export const SIDE_MODES = ['bilateral', 'unilateral', 'alternating'];
+export const SIDE_LABELS = { bilateral: 'Bilateral', unilateral: 'Unilateral', alternating: 'Alternating' };
+export const SIDE_NAMES = ['Left', 'Right'];
+
+export function normalizeSides(v) {
+  return SIDE_MODES.includes(v) ? v : 'bilateral';
+}
+
+export function sidesLabel(v) {
+  return SIDE_LABELS[normalizeSides(v)];
+}
+
+// Timeline of a tempo-guided set. A "cycle" is one pass through the tempo, i.e. one
+// movement of one side (or of both sides together when bilateral).
+// targetReps 0 = keep going. switchGap = seconds between sides for unilateral.
+export function tempoPlan(secs, { sides, targetReps = 0, switchGap = 0 } = {}) {
+  const s = normalizeSides(sides);
+  const repLen = tempoRepSeconds(secs);
+  const target = targetReps > 0 ? Math.round(targetReps) : 0;
+  // Unilateral needs a rep target to know when to switch; without one it just counts reps.
+  const split = s === 'unilateral' && target > 0;
+  const perRep = s === 'alternating' ? 2 : 1;
+  const cycles = target ? target * (split ? 2 : perRep) : 0;
+  const gap = split ? Math.max(0, Math.round(switchGap)) : 0;
+  return { secs, sides: s, repLen, target, split, gap, cycles, total: cycles ? cycles * repLen + gap : 0 };
+}
+
+// Start of cycle `c`, in seconds from the start of the set.
+export function cycleStart(plan, c) {
+  return c * plan.repLen + (plan.split && c >= plan.target ? plan.gap : 0);
+}
+
+// Which rep (0-based, counted per side) and side (0 left, 1 right, null for none) cycle `c` is.
+export function cycleInfo(plan, c) {
+  if (plan.sides === 'alternating') return { rep: Math.floor(c / 2), side: c % 2 };
+  if (plan.split) return c < plan.target ? { rep: c, side: 0 } : { rep: c - plan.target, side: 1 };
+  return { rep: c, side: null };
+}
+
+// Where we are `elapsed` seconds into a tempo-guided set. `completed` is how many reps are
+// finished on the current side (alternating: how many left+right pairs are finished).
+export function tempoPlanPosition(plan, elapsed) {
+  const { repLen, target } = plan;
+  if (plan.total && elapsed >= plan.total) return { stage: 'done', completed: target, side: null };
+  const sideEnd = target * repLen;
+  if (plan.split && elapsed >= sideEnd && elapsed < sideEnd + plan.gap) {
+    const into = elapsed - sideEnd;
+    return { stage: 'switch', completed: target, side: 1, switchElapsed: into, switchRemaining: plan.gap - into };
+  }
+  const t = plan.split && elapsed >= sideEnd ? elapsed - plan.gap : elapsed;
+  const pos = tempoPosition(plan.secs, t);
+  const cycle = pos.rep;
+  const { rep, side } = cycleInfo(plan, cycle);
+  // The rep in progress is also the number of reps already finished on this side.
+  return { stage: 'run', cycle, rep, side, completed: rep, phase: pos.phase, phaseElapsed: pos.phaseElapsed, phaseRemaining: pos.phaseRemaining };
 }

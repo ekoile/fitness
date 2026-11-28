@@ -55,9 +55,11 @@ function fmtDate(iso, withDow = true) {
   return `${withDow ? DOW[d.getDay()] + ', ' : ''}${MON[d.getMonth()]} ${d.getDate()}${d.getFullYear() !== new Date().getFullYear() ? ', ' + d.getFullYear() : ''}`;
 }
 
+const isSided = (ex) => L.normalizeSides(ex && ex.sides) !== 'bilateral';
+
 function targetText(ex, t) {
   const parts = [`${t.sets} ×`];
-  if (ex.trackReps) parts.push(`${t.reps}`);
+  if (ex.trackReps) parts.push(`${t.reps}${isSided(ex) ? '/side' : ''}`);
   if (ex.trackTime) parts.push(L.formatDuration(t.duration));
   let s = parts.join(' ');
   if (ex.trackWeight && t.weight > 0) s += ` @ ${fmtW(t.weight)}`;
@@ -160,7 +162,7 @@ function renderToday() {
           const t = L.plannedTargets(ex, S.settings, deload);
           const wu = L.warmupSets(ex, S.settings, t.weight).length;
           const tp = L.parseTempo(ex.tempo);
-          return `<li><span>${esc(ex.name)}</span><span class="muted">${esc(targetText(ex, t))}${tp ? ` · tempo ${esc(tp.text)}` : ''}${wu ? ` · ${wu} warm-up` : ''}</span></li>`;
+          return `<li><span>${esc(ex.name)}</span><span class="muted">${esc(targetText(ex, t))}${tp ? ` · tempo ${esc(tp.text)}` : ''}${isSided(ex) ? ` · ${L.sidesLabel(ex.sides).toLowerCase()}` : ''}${wu ? ` · ${wu} warm-up` : ''}</span></li>`;
         }).join('') || '<li class="muted">No exercises in this day yet.</li>'}
       </ul>
       <button type="button" class="btn primary block big" data-act="start" ${day.exercises.length ? '' : 'disabled'}>Start ${esc(day.name)}</button>
@@ -202,8 +204,9 @@ function exerciseCard(session, ex, ei, mode) {
   const doneCount = ex.sets.filter((s) => s.done).length;
   return `<section class="card ex-card" data-ei="${ei}">
     <div class="row-between"><h2>${esc(ex.name)}</h2><span class="muted small">${doneCount}/${ex.sets.length} · rest ${L.formatDuration(ex.restSec)}</span></div>
-    ${ex.tempo || mode === 'active' ? `<div class="tempo-row">
+    ${ex.tempo || isSided(ex) || mode === 'active' ? `<div class="tempo-row">
       ${ex.tempo ? `<span class="tempo-chip" title="${esc(L.describeTempo(ex.tempo))}">Tempo <strong>${esc(ex.tempo)}</strong></span>` : ''}
+      ${isSided(ex) ? `<span class="tempo-chip"><strong>${esc(L.sidesLabel(ex.sides))}</strong></span>` : ''}
       ${mode === 'active' ? `<button type="button" class="btn small metro-btn" data-act="metro-for" data-ei="${ei}">♩ Metronome</button>` : ''}
     </div>` : ''}
     ${lastHtml}
@@ -334,7 +337,7 @@ function addExerciseToSession(session) {
   }
   const ex = template || {
     id: L.uid(), name, trackWeight: true, trackReps: true, trackTime: false,
-    sets: 3, reps: 8, weight: 0, duration: 0, restSec: 90, warmup: { mode: 'off' }, deloadOverride: null,
+    sets: 3, reps: 8, weight: 0, duration: 0, restSec: 90, sides: 'bilateral', warmup: { mode: 'off' }, deloadOverride: null,
   };
   session.exercises.push(L.buildSessionExercise(ex, S.settings, session.deload));
   sessionChanged();
@@ -481,7 +484,10 @@ const wakeLock = {
 // METRONOME
 // ============================================================
 
-const metroUI = { ei: -1, mode: 'beat', tempo: '', bpm: 60, stopAfter: true, targetReps: 0, lastRep: 0, doneAt: 0, message: '' };
+const metroUI = { ei: -1, mode: 'beat', tempo: '', sides: 'bilateral', bpm: 60, stopAfter: true, targetReps: 0, lastSpoken: '', doneAt: 0, message: '' };
+
+// Pause between sides on unilateral sets: the start delay, but at least 3 seconds.
+const switchGap = () => Math.max(3, Math.round(S.settings.metroLeadIn || 0));
 
 // Reps of the next working set that isn't ticked off yet.
 function nextTargetReps(ex) {
@@ -496,6 +502,7 @@ function openMetro(ei) {
     metroUI.ei = ex ? ei : -1;
     metroUI.tempo = ex ? ex.tempo || '' : '';
     metroUI.mode = ex && L.parseTempo(ex.tempo) ? 'tempo' : 'beat';
+    metroUI.sides = L.normalizeSides(ex && ex.sides);
     metroUI.bpm = S.settings.metroBpm || 60;
     metroUI.targetReps = nextTargetReps(ex);
     metroUI.message = '';
@@ -529,7 +536,11 @@ function renderMetro() {
     ${metroUI.mode === 'tempo' ? `
       <label class="field"><span>Tempo</span><input class="tempo-input" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" data-metro="tempo" value="${esc(metroUI.tempo)}" placeholder="3-1-2-0" ${running ? 'disabled' : ''} aria-label="Tempo"></label>
       <p class="muted small left" id="metro-tempo-help">${esc(tempoHelp(metroUI.tempo))}</p>
-      ${metroUI.targetReps ? `<label class="switch-row"><span>Stop after ${metroUI.targetReps} reps</span><input type="checkbox" class="switch" data-act="metro-stopafter" ${metroUI.stopAfter ? 'checked' : ''} ${running ? 'disabled' : ''}></label>` : ''}`
+      <div class="segmented sides-seg ${running ? 'locked' : ''}" aria-label="Sides">
+        ${L.SIDE_MODES.map((m) => `<button type="button" class="${metroUI.sides === m ? 'on' : ''}" data-act="metro-sides" data-m="${m}" ${running ? 'disabled' : ''}>${L.SIDE_LABELS[m]}</button>`).join('')}
+      </div>
+      <p class="muted small left">${esc(metroSidesHelp())}</p>
+      ${metroUI.targetReps ? `<label class="switch-row"><span>Stop after ${metroUI.targetReps} reps${metroUI.sides !== 'bilateral' ? ' each side' : ''}</span><input type="checkbox" class="switch" data-act="metro-stopafter" ${metroUI.stopAfter ? 'checked' : ''} ${running ? 'disabled' : ''}></label>` : ''}`
     : `
       <div class="bpm-row">
         <button type="button" class="icon-btn big-icon" data-act="metro-bpm" data-d="-5" ${running ? 'disabled' : ''} aria-label="Slower">−</button>
@@ -537,6 +548,7 @@ function renderMetro() {
         <button type="button" class="icon-btn big-icon" data-act="metro-bpm" data-d="5" ${running ? 'disabled' : ''} aria-label="Faster">+</button>
       </div>`}
     <div class="metro-display" id="metro-display">
+      <p class="metro-side"></p>
       <p class="metro-big">${running ? '' : metroUI.message ? '✓' : 'Ready'}</p>
       <p class="cd-sub">${running ? '' : esc(metroUI.message || (lead ? `Starts ${lead}s after you tap Start` : 'Starts as soon as you tap Start'))}</p>
       <div class="cd-progress"><span></span></div>
@@ -547,6 +559,21 @@ function renderMetro() {
         : `<button type="button" class="btn big" data-act="metro-hide">Close</button><button type="button" class="btn primary big" data-act="metro-start" ${metroUI.mode === 'tempo' && !tp ? 'disabled' : ''}>Start</button>`}
     </div>`;
   updateMetro();
+}
+
+function metroSidesHelp() {
+  const gap = switchGap();
+  const target = metroUI.stopAfter ? metroUI.targetReps : 0;
+  switch (metroUI.sides) {
+    case 'alternating':
+      return `Left, then right = 1 rep. One long beep starts a left side, a double beep starts a right side.${target ? ` Runs ${target} reps on each side (${target * 2} movements).` : ''}`;
+    case 'unilateral':
+      return target
+        ? `All ${target} reps on the left, a ${gap}s pause to switch, then all ${target} on the right. Right-side reps start with a double beep.`
+        : 'Needs “Stop after” reps to switch sides for you. Without it, it just counts reps.';
+    default:
+      return 'Both sides move together.';
+  }
 }
 
 function startMetro() {
@@ -562,9 +589,11 @@ function startMetro() {
     bpm: metroUI.bpm,
     leadIn: S.settings.metroLeadIn,
     targetReps: metroUI.mode === 'tempo' && metroUI.stopAfter ? metroUI.targetReps : 0,
+    sides: metroUI.sides,
+    switchGap: switchGap(),
   });
   if (!ok) return toast('Sound is not available on this device');
-  metroUI.lastRep = 0;
+  metroUI.lastSpoken = '';
   metroUI.doneAt = 0;
   metroUI.message = '';
   renderMetro();
@@ -577,11 +606,11 @@ function stopMetro(message) {
   updateMetro();
 }
 
-function speakRep(n) {
+function speakRep(text) {
   if (!S.settings.metroSpeak || !window.speechSynthesis) return;
   try {
     speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(String(n));
+    const u = new SpeechSynthesisUtterance(String(text));
     u.rate = 1.2;
     speechSynthesis.speak(u);
   } catch {}
@@ -597,26 +626,39 @@ function updateMetro() {
 
   let big = '';
   let sub = '';
+  let side = '';
   let pct = 0;
   let phaseClass = '';
   if (stt.stage === 'lead') {
     big = String(stt.leadRemaining);
     sub = 'Get in position…';
   } else if (stt.stage === 'done') {
+    const doneText = `${stt.rep} reps${stt.sided ? ' each side' : ''} done`;
     if (!metroUI.doneAt) { metroUI.doneAt = Date.now(); speakRep(stt.rep); }
     big = '✓';
-    sub = `${stt.rep} reps done`;
+    sub = doneText;
     pct = 100;
-    if (Date.now() - metroUI.doneAt > 1500) return stopMetro(`${stt.rep} reps done`);
+    if (Date.now() - metroUI.doneAt > 1500) return stopMetro(doneText);
   } else if (stt.mode === 'beat') {
     big = String(((stt.beat - 1) % 4) + 1);
     sub = `${stt.bpm} BPM · beat ${stt.beat}`;
+  } else if (stt.stage === 'switch') {
+    // Unilateral: first side done, pause before the second side.
+    const key = `switch:${stt.completed}`;
+    if (metroUI.lastSpoken !== key) { metroUI.lastSpoken = key; speakRep(`${stt.completed}. Switch sides`); }
+    big = 'Switch';
+    side = `Next: ${L.SIDE_NAMES[stt.side]}`;
+    sub = `${L.SIDE_NAMES[stt.side]} side in ${Math.ceil(stt.switchRemaining)}s`;
+    pct = stt.switchLength ? (stt.switchElapsed / stt.switchLength) * 100 : 0;
   } else {
-    if (stt.rep > metroUI.lastRep) { metroUI.lastRep = stt.rep; speakRep(stt.rep); }
+    // Say each finished rep once: per side for unilateral, per left+right pair for alternating.
+    const key = `${stt.sides === 'unilateral' ? stt.side : ''}:${stt.completed}`;
+    if (stt.completed > 0 && metroUI.lastSpoken !== key) { metroUI.lastSpoken = key; speakRep(stt.completed); }
     big = L.TEMPO_PHASES[stt.phase];
     phaseClass = ['lower', 'pause', 'lift', 'pause'][stt.phase];
+    side = stt.side == null ? '' : L.SIDE_NAMES[stt.side];
     const rep = stt.rep + 1;
-    sub = `${Math.ceil(stt.phaseRemaining)}s · rep ${stt.targetReps ? `${Math.min(rep, stt.targetReps)} of ${stt.targetReps}` : rep}`;
+    sub = `${Math.ceil(stt.phaseRemaining)}s · rep ${stt.targetReps ? `${Math.min(rep, stt.targetReps)} of ${stt.targetReps}` : rep}${side ? ` · ${side}` : ''}`;
     pct = stt.phaseLength ? (stt.phaseElapsed / stt.phaseLength) * 100 : 0;
   }
 
@@ -625,10 +667,13 @@ function updateMetro() {
     const b = disp.querySelector('.metro-big');
     b.textContent = big;
     b.className = 'metro-big ' + phaseClass;
+    const sd = disp.querySelector('.metro-side');
+    sd.textContent = side;
+    sd.className = 'metro-side' + (stt.side === 1 ? ' right' : '');
     disp.querySelector('.cd-sub').textContent = sub;
     disp.querySelector('.cd-progress span').style.width = `${Math.min(100, pct)}%`;
   }
-  pill.querySelector('span').textContent = stt.stage === 'lead' ? `Starting in ${big}` : stt.mode === 'tempo' && stt.stage === 'run' ? `${big} · ${sub}` : sub;
+  pill.querySelector('span').textContent = stt.stage === 'lead' ? `Starting in ${big}` : stt.mode === 'tempo' && (stt.stage === 'run' || stt.stage === 'switch') ? `${big} · ${sub}` : sub;
 }
 
 // ============================================================
@@ -702,8 +747,15 @@ function exPreview(ex) {
   return `<div><span class="muted">Normal weeks:</span> ${esc(targetText(ex, n))}</div>
     <div><span class="muted">Deload week:</span> ${esc(targetText(ex, d))}</div>
     ${wu.length ? `<div><span class="muted">Warm-ups:</span> ${wu.map((w) => `${esc(L.fmtNum(w.weight))}×${w.reps}`).join(', ')}</div>` : ''}
-    ${L.parseTempo(ex.tempo) ? `<div><span class="muted">Tempo:</span> ${esc(L.parseTempo(ex.tempo).text)}</div>` : ''}`;
+    ${L.parseTempo(ex.tempo) ? `<div><span class="muted">Tempo:</span> ${esc(L.parseTempo(ex.tempo).text)}</div>` : ''}
+    ${isSided(ex) ? `<div><span class="muted">Sides:</span> ${esc(L.sidesLabel(ex.sides))} (reps per side)</div>` : ''}`;
 }
+
+const SIDES_HELP = {
+  bilateral: 'Both sides move together. The metronome counts each rep once.',
+  unilateral: 'One side at a time: all reps on the left, then all reps on the right. Reps are per side.',
+  alternating: 'Left, then right, back and forth. Reps are per side, so the metronome runs twice as many movements.',
+};
 
 function tempoHelp(t) {
   if (!String(t || '').trim()) return 'No tempo set.';
@@ -744,6 +796,13 @@ function renderExerciseEditor(dayId, exId) {
         <input class="tempo-input" type="text" inputmode="text" autocapitalize="characters" autocomplete="off" data-f="tempo" value="${esc(ex.tempo || '')}" placeholder="3-1-2-0" aria-label="Tempo"></label>
       <p class="muted small" id="tempo-help">${esc(tempoHelp(ex.tempo))}</p>
       <p class="muted small">Seconds to lower – pause at the bottom – lift – pause at the top. Use X for explosive. Stays the same in deload weeks.</p>
+    </section>
+    <section class="card">
+      <h2>Sides</h2>
+      <div class="segmented sides-seg">
+        ${L.SIDE_MODES.map((m) => `<button type="button" class="${L.normalizeSides(ex.sides) === m ? 'on' : ''}" data-act="ex-sides" data-m="${m}">${L.SIDE_LABELS[m]}</button>`).join('')}
+      </div>
+      <p class="muted small">${esc(SIDES_HELP[L.normalizeSides(ex.sides)])}</p>
     </section>
     ${ex.trackWeight ? `<section class="card">
       <h2>Warm-up sets</h2>
@@ -815,7 +874,7 @@ function renderSessionDetail(id) {
       let w = 0;
       let k = 0;
       return `<section class="card"><h2>${esc(ex.name)}</h2>
-        ${ex.tempo ? `<p class="muted small tempo-line">Tempo ${esc(ex.tempo)}</p>` : ''}
+        ${ex.tempo || isSided(ex) ? `<p class="muted small tempo-line">${[ex.tempo ? `Tempo ${esc(ex.tempo)}` : '', isSided(ex) ? `${esc(L.sidesLabel(ex.sides))}, reps per side` : ''].filter(Boolean).join(' · ')}</p>` : ''}
         <table class="log"><thead><tr><th>Set</th>${ex.trackWeight ? `<th>${esc(unit())}</th>` : ''}${ex.trackReps ? '<th>Reps</th>' : ''}${ex.trackTime ? '<th>Time</th>' : ''}</tr></thead><tbody>
         ${ex.sets.filter((x) => x.done).map((x) => `<tr class="${x.type === 'warmup' ? 'warm' : ''}"><td>${x.type === 'warmup' ? `W${++w}` : ++k}</td>
           ${ex.trackWeight ? `<td>${esc(L.fmtNum(x.weight))}</td>` : ''}${ex.trackReps ? `<td>${esc(x.reps ?? '')}</td>` : ''}${ex.trackTime ? `<td>${L.formatDuration(x.duration)}</td>` : ''}</tr>`).join('')}
@@ -953,9 +1012,9 @@ function renderSettings() {
     <section class="card">
       <h2>Metronome</h2>
       ${field('metroLeadIn', 'Delay before it starts', st.metroLeadIn, 'numeric', 'sec')}
-      <p class="muted small">Time to put the phone down after tapping Start. Quiet ticks count down the delay.</p>
+      <p class="muted small">Time to put the phone down after tapping Start. Quiet ticks count down the delay. Unilateral sets use the same pause (at least 3s) to switch sides.</p>
       ${field('metroBpm', 'Default beat speed', st.metroBpm, 'numeric', 'BPM')}
-      <label class="switch-row"><span>Say rep numbers out loud<small>Tempo mode: speaks each completed rep</small></span><input type="checkbox" class="switch" data-act="metro-speak" ${st.metroSpeak ? 'checked' : ''}></label>
+      <label class="switch-row"><span>Say rep numbers out loud<small>Tempo mode: speaks each completed rep, and “switch sides” on unilateral sets</small></span><input type="checkbox" class="switch" data-act="metro-speak" ${st.metroSpeak ? 'checked' : ''}></label>
     </section>
     <section class="card">
       <h2>Appearance</h2>
@@ -1126,6 +1185,7 @@ document.addEventListener('click', (e) => {
     // metronome
     case 'metro-for': openMetro(ei); break;
     case 'metro-mode': if (!metro.isRunning()) { metroUI.mode = btn.dataset.m; renderMetro(); } break;
+    case 'metro-sides': if (!metro.isRunning()) { metroUI.sides = L.normalizeSides(btn.dataset.m); renderMetro(); } break;
     case 'metro-bpm': if (!metro.isRunning()) { metroUI.bpm = Math.min(240, Math.max(20, metroUI.bpm + Number(btn.dataset.d))); renderMetro(); } break;
     case 'metro-start': startMetro(); break;
     case 'metro-stop': stopMetro(); break;
@@ -1156,7 +1216,7 @@ document.addEventListener('click', (e) => {
       if (!name) break;
       const ex = {
         id: L.uid(), name, trackWeight: true, trackReps: true, trackTime: false, sets: 3, reps: 8, weight: 0,
-        duration: 0, restSec: 90, warmup: { mode: 'default', scheme: [] }, deloadOverride: null,
+        duration: 0, restSec: 90, sides: 'bilateral', warmup: { mode: 'default', scheme: [] }, deloadOverride: null,
       };
       day.exercises.push(ex);
       persist();
@@ -1171,6 +1231,12 @@ document.addEventListener('click', (e) => {
       break;
     }
     case 'rest-preset': { const { ex } = currentExercise(); ex.restSec = Number(btn.dataset.s); persist(); render(); break; }
+    case 'ex-sides': {
+      const { ex } = currentExercise();
+      ex.sides = L.normalizeSides(btn.dataset.m);
+      persist(); render();
+      break;
+    }
     case 'warm-mode': {
       const { ex } = currentExercise();
       const m = btn.dataset.m;
@@ -1272,7 +1338,7 @@ document.addEventListener('change', (e) => {
     case 'sound': S.settings.sound = el.checked; persist(); break;
     case 'keep-awake': S.settings.keepAwake = el.checked; persist(); wakeLock.update(); break;
     case 'metro-speak': S.settings.metroSpeak = el.checked; persist(); break;
-    case 'metro-stopafter': metroUI.stopAfter = el.checked; break;
+    case 'metro-stopafter': metroUI.stopAfter = el.checked; renderMetro(); break;
     case 'restore': if (el.files[0]) restoreBackup(el.files[0]); el.value = ''; break;
     default: break;
   }
