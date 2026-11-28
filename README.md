@@ -13,8 +13,12 @@ An iPhone app you install from Safari to your Home Screen. It works fully offlin
 - **Countdown timer** for timed sets, with a 3-second "get ready", beeps, and pause/done. If the planned time is 0, it counts up like a stopwatch instead.
 - **Warm-up sets:** set as a percentage of the working weight (and of the reduced weight in a deload week), rounded to weights you can load. You can use the default scheme, give an exercise its own scheme, or turn warm-ups off.
 - **Tempo for each exercise:** optional, written as lower–pause–lift–pause seconds (e.g. `3-1-2-0`, with `X` for explosive). It stays the same in deload weeks and appears in history and the CSV.
+- **Sides for each exercise:** Bilateral (both sides together, the default), Unilateral (all reps on one side, then the other) or Alternating (left, then right, back and forth). For unilateral and alternating exercises the planned reps are per side. The setting appears in history and the CSV.
 - **Metronome** (tap ♩ Metronome on an exercise, or at the top of a workout), with two modes:
   - **Tempo:** guides each rep with a different sound for lowering, pausing and lifting, shows the current phase and rep, and can stop automatically after the set's planned reps. It can also say the rep numbers out loud.
+    - **Alternating:** each rep is a left movement then a right one, so it runs twice as many movements and counts "rep 3 of 8 · Left", "rep 3 of 8 · Right". A right-side movement starts with a double beep.
+    - **Unilateral:** with a rep target, it runs all reps on the left, plays a chime and counts down a pause to switch sides (the start delay, at least 3 seconds), then runs all reps on the right.
+    - You can change the sides for one set in the metronome without changing the exercise.
   - **Steady beat:** a plain click at the speed you set, in beats per minute.
   - A start delay you choose in Settings (default 5 seconds) gives you time to put the phone down. Quiet ticks count down the delay.
   - **Hide** keeps it running and shows a small bar at the top of the screen with a Stop button.
@@ -47,7 +51,7 @@ Your data lives only on the phone. Use Settings → **Back up everything** now a
 Plain HTML/CSS/JavaScript with no build step and no dependencies.
 
 ```sh
-npm test          # unit tests for the deload, warm-up, cycle, tempo, CSV and backup logic
+npm test          # unit tests for the deload, warm-up, cycle, tempo, sides, CSV and backup logic
 npm run serve     # serves the app at http://localhost:8080
 ```
 
